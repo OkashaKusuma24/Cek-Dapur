@@ -10,8 +10,6 @@ class ExpiryReminderWorker(
 ) : CoroutineWorker(appContext, workerParams) {
 
     override suspend fun doWork(): Result {
-        // Logika pengecekan kedaluwarsa akan ditambahkan
-        // setelah integrasi tabel food_items selesai.
 
         return Result.success()
     }
