@@ -25,3 +25,4 @@ captures/
 
 # Firebase configuration
 google-services.json
+/secrets.properties
