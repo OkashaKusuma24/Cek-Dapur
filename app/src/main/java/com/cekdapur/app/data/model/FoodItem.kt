@@ -47,6 +47,12 @@ data class FoodItem(
     @SerialName("is_demo")
     val isDemo: Boolean = false,
 
+    @SerialName("status")
+    val status: String? = null,
+
+    @SerialName("snoozed_until")
+    val snoozedUntil: String? = null,
+
     @SerialName("created_at")
     val createdAt: String,
 

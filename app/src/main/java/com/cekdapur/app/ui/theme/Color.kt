@@ -48,6 +48,7 @@ object CekDapurColors {
     val SuccessContainer = Color(0xFFDCFCE7)
     val OnSuccessContainer = Color(0xFF166534)
 
+    val Info = Color(0xFF2563EB)
     val InfoContainer = Color(0xFFDBEAFE)
     val OnInfoContainer = Color(0xFF1D4ED8)
 }
