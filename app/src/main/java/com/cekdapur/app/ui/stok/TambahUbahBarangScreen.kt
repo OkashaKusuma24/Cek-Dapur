@@ -61,6 +61,11 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
@@ -595,7 +600,19 @@ private fun SoftInputBox(
                     keyboardController?.hide()
                 }
             ),
-            modifier = Modifier.fillMaxWidth()
+            modifier = Modifier
+                .fillMaxWidth()
+                .onPreviewKeyEvent { event ->
+                    if (singleLine && (event.key == Key.Enter || event.key == Key.NumPadEnter)) {
+                        if (event.type == KeyEventType.KeyUp) {
+                            focusManager.clearFocus()
+                            keyboardController?.hide()
+                        }
+                        true
+                    } else {
+                        false
+                    }
+                }
         )
     }
 }
