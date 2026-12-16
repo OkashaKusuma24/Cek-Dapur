@@ -219,6 +219,7 @@ fun BerandaStokScreen(
                         ) { item ->
                             FoodItemCard(
                                 item = item,
+                                imageUrl = item.imagePath?.let { uiState.imageUrls[it] },
                                 onClick = { onItemClick(item) }
                             )
                         }
@@ -456,6 +457,7 @@ private fun HeroBannerCard(
 @Composable
 fun FoodItemCard(
     item: FoodItem,
+    imageUrl: String? = null,
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -483,9 +485,9 @@ fun FoodItemCard(
                     .background(CekDapurColors.Background),
                 contentAlignment = Alignment.Center
             ) {
-                if (!item.imagePath.isNullOrBlank()) {
+                if (!imageUrl.isNullOrBlank()) {
                     AsyncImage(
-                        model = item.imagePath,
+                        model = imageUrl,
                         contentDescription = item.name,
                         contentScale = ContentScale.Crop,
                         modifier = Modifier.fillMaxSize()

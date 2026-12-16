@@ -1,12 +1,18 @@
 package com.cekdapur.app.ui.stok
 
+import android.content.Context
+import android.net.Uri
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.cekdapur.app.data.model.CreateFoodItemRequest
 import com.cekdapur.app.data.model.FoodItem
 import com.cekdapur.app.data.model.UpdateFoodItemRequest
+import com.cekdapur.app.data.repository.FoodImageRepository
 import com.cekdapur.app.data.repository.FoodRepository
 import com.cekdapur.app.util.ExpiryHelper
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -23,6 +29,7 @@ enum class StorageFilter(val label: String) {
 
 data class StokUiState(
     val items: List<FoodItem> = emptyList(),
+    val imageUrls: Map<String, String> = emptyMap(),
     val searchQuery: String = "",
     val selectedLocation: StorageFilter = StorageFilter.SEMUA,
     val showUrgentOnly: Boolean = false,
@@ -52,10 +59,11 @@ data class StokUiState(
 }
 
 /**
- * ViewModel managing food stock state across configuration changes (including LazyList state).
+ * ViewModel managing food stock state and Storage signed image URLs across configuration changes.
  */
 class StokViewModel(
-    private val repository: FoodRepository = FoodRepository()
+    private val repository: FoodRepository = FoodRepository(),
+    private val imageRepository: FoodImageRepository = FoodImageRepository()
 ) : ViewModel() {
 
     private val _uiState = MutableStateFlow(StokUiState(isLoading = true))
@@ -71,6 +79,7 @@ class StokViewModel(
             repository.getFoodItems()
                 .onSuccess { list ->
                     _uiState.update { it.copy(items = list, isLoading = false) }
+                    resolveSignedUrls(list.mapNotNull { it.imagePath })
                 }
                 .onFailure { error ->
                     _uiState.update {
@@ -104,17 +113,36 @@ class StokViewModel(
     }
 
     fun createItem(
+        context: Context,
         name: String,
         quantity: BigDecimal,
         unit: String,
         expiryDate: String?,
         storageLocation: String,
         notes: String?,
-        imagePath: String? = null,
+        localImageUri: Uri? = null,
         onSuccess: () -> Unit
     ) {
         viewModelScope.launch {
             _uiState.update { it.copy(isSubmitting = true, errorMessage = null) }
+
+            val uploadedPath = if (localImageUri != null) {
+                val uploadResult = imageRepository.uploadFoodImage(context, localImageUri)
+                if (uploadResult.isFailure) {
+                    _uiState.update {
+                        it.copy(
+                            isSubmitting = false,
+                            errorMessage = uploadResult.exceptionOrNull()?.localizedMessage
+                                ?: "Gagal mengunggah foto"
+                        )
+                    }
+                    return@launch
+                }
+                uploadResult.getOrNull()
+            } else {
+                null
+            }
+
             val request = CreateFoodItemRequest(
                 name = name.trim(),
                 quantity = quantity,
@@ -122,8 +150,9 @@ class StokViewModel(
                 expiryDate = expiryDate?.takeIf { it.isNotBlank() },
                 storageLocation = storageLocation,
                 notes = notes?.trim()?.takeIf { it.isNotEmpty() },
-                imagePath = imagePath
+                imagePath = uploadedPath
             )
+
             repository.createFoodItem(request)
                 .onSuccess { created ->
                     _uiState.update { state ->
@@ -133,6 +162,7 @@ class StokViewModel(
                             successMessage = "${created.name} berhasil ditambahkan"
                         )
                     }
+                    created.imagePath?.let { resolveSignedUrls(listOf(it)) }
                     onSuccess()
                 }
                 .onFailure { error ->
@@ -147,38 +177,61 @@ class StokViewModel(
     }
 
     fun updateItem(
-        id: String,
+        context: Context,
+        existingItem: FoodItem,
         name: String,
-        category: String?,
         quantity: BigDecimal,
         unit: String,
         expiryDate: String?,
         storageLocation: String,
         notes: String?,
-        imagePath: String?,
+        newLocalImageUri: Uri? = null,
         onSuccess: () -> Unit
     ) {
         viewModelScope.launch {
             _uiState.update { it.copy(isSubmitting = true, errorMessage = null) }
+
+            val newImagePath = if (newLocalImageUri != null) {
+                val uploadResult = imageRepository.uploadFoodImage(context, newLocalImageUri)
+                if (uploadResult.isFailure) {
+                    _uiState.update {
+                        it.copy(
+                            isSubmitting = false,
+                            errorMessage = uploadResult.exceptionOrNull()?.localizedMessage
+                                ?: "Gagal mengunggah foto baru"
+                        )
+                    }
+                    return@launch
+                }
+                uploadResult.getOrNull()
+            } else {
+                existingItem.imagePath
+            }
+
             val request = UpdateFoodItemRequest(
                 name = name.trim(),
-                category = category,
+                category = existingItem.category,
                 quantity = quantity,
                 unit = unit.trim().ifEmpty { "pcs" },
                 expiryDate = expiryDate?.takeIf { it.isNotBlank() },
                 storageLocation = storageLocation,
                 notes = notes?.trim()?.takeIf { it.isNotEmpty() },
-                imagePath = imagePath
+                imagePath = newImagePath
             )
-            repository.updateFoodItem(id, request)
+
+            repository.updateFoodItem(existingItem.id, request)
                 .onSuccess { updated ->
+                    if (newLocalImageUri != null && !existingItem.imagePath.isNullOrBlank()) {
+                        imageRepository.deleteFoodImage(existingItem.imagePath)
+                    }
                     _uiState.update { state ->
                         state.copy(
-                            items = sortItems(state.items.map { if (it.id == id) updated else it }),
+                            items = sortItems(state.items.map { if (it.id == existingItem.id) updated else it }),
                             isSubmitting = false,
                             successMessage = "${updated.name} berhasil diperbarui"
                         )
                     }
+                    updated.imagePath?.let { resolveSignedUrls(listOf(it)) }
                     onSuccess()
                 }
                 .onFailure { error ->
@@ -195,8 +248,12 @@ class StokViewModel(
     fun deleteItem(id: String, onSuccess: () -> Unit) {
         viewModelScope.launch {
             _uiState.update { it.copy(isSubmitting = true, errorMessage = null) }
+            val oldImagePath = getItemById(id)?.imagePath
             repository.deleteFoodItem(id)
                 .onSuccess {
+                    if (!oldImagePath.isNullOrBlank()) {
+                        imageRepository.deleteFoodImage(oldImagePath)
+                    }
                     _uiState.update { state ->
                         state.copy(
                             items = state.items.filterNot { it.id == id },
@@ -263,6 +320,29 @@ class StokViewModel(
                             )
                         }
                     }
+            }
+        }
+    }
+
+    private fun resolveSignedUrls(paths: List<String>) {
+        val existing = _uiState.value.imageUrls
+        val missing = paths.filter { it.isNotBlank() && it !in existing }.distinct()
+        if (missing.isEmpty()) return
+
+        viewModelScope.launch {
+            val resolved = coroutineScope {
+                missing.map { path ->
+                    async {
+                        imageRepository.createSignedUrl(path).getOrNull()?.let { url ->
+                            path to url
+                        }
+                    }
+                }.awaitAll().filterNotNull().toMap()
+            }
+            if (resolved.isNotEmpty()) {
+                _uiState.update { state ->
+                    state.copy(imageUrls = state.imageUrls + resolved)
+                }
             }
         }
     }

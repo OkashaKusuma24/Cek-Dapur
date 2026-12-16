@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -23,6 +24,8 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
@@ -58,6 +61,11 @@ import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
 import com.cekdapur.app.data.model.FoodItem
@@ -87,6 +95,7 @@ fun TambahUbahBarangScreen(
     onSaved: () -> Unit
 ) {
     val isEditMode = existingItem != null
+    val context = LocalContext.current
     val uiState by viewModel.uiState.collectAsState()
     val snackbarHostState = remember { SnackbarHostState() }
 
@@ -108,8 +117,8 @@ fun TambahUbahBarangScreen(
     var notes by rememberSaveable(existingItem?.id) {
         mutableStateOf(existingItem?.notes.orEmpty())
     }
-    var selectedImageUri by rememberSaveable(existingItem?.id) {
-        mutableStateOf(existingItem?.imagePath.orEmpty())
+    var pickedLocalUri by rememberSaveable(existingItem?.id) {
+        mutableStateOf("")
     }
     var showDatePicker by remember { mutableStateOf(false) }
 
@@ -117,9 +126,12 @@ fun TambahUbahBarangScreen(
         contract = ActivityResultContracts.GetContent()
     ) { uri: Uri? ->
         if (uri != null) {
-            selectedImageUri = uri.toString()
+            pickedLocalUri = uri.toString()
         }
     }
+
+    val displayImageModel: String? = pickedLocalUri.takeIf { it.isNotBlank() }
+        ?: existingItem?.imagePath?.let { uiState.imageUrls[it] }
 
     LaunchedEffect(uiState.errorMessage) {
         uiState.errorMessage?.let {
@@ -184,29 +196,30 @@ fun TambahUbahBarangScreen(
                     isLoading = uiState.isSubmitting,
                     onClick = {
                         val qty = BigDecimal(quantityInt.coerceAtLeast(1))
-                        val imageForSave = selectedImageUri.takeIf { it.isNotBlank() }
+                        val localUri = pickedLocalUri.takeIf { it.isNotBlank() }?.let(Uri::parse)
                         if (existingItem != null) {
                             viewModel.updateItem(
-                                id = existingItem.id,
+                                context = context,
+                                existingItem = existingItem,
                                 name = name,
-                                category = existingItem.category,
                                 quantity = qty,
                                 unit = unit,
                                 expiryDate = expiryDateIso.ifBlank { null },
                                 storageLocation = storageLocation,
                                 notes = notes,
-                                imagePath = imageForSave,
+                                newLocalImageUri = localUri,
                                 onSuccess = onSaved
                             )
                         } else {
                             viewModel.createItem(
+                                context = context,
                                 name = name,
                                 quantity = qty,
                                 unit = unit,
                                 expiryDate = expiryDateIso.ifBlank { null },
                                 storageLocation = storageLocation,
                                 notes = notes,
-                                imagePath = imageForSave,
+                                localImageUri = localUri,
                                 onSuccess = onSaved
                             )
                         }
@@ -224,7 +237,7 @@ fun TambahUbahBarangScreen(
             verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
             PhotoPickerCard(
-                imageUri = selectedImageUri,
+                imageUri = displayImageModel.orEmpty(),
                 isEditMode = isEditMode,
                 onClick = { imagePickerLauncher.launch("image/*") }
             )
@@ -426,6 +439,7 @@ fun TambahUbahBarangScreen(
                         value = notes,
                         onValueChange = { notes = it },
                         placeholder = "Tambahkan catatan, mis. sudah dibuka...",
+                        singleLine = false,
                         minHeightDp = 76
                     )
                 }
@@ -537,16 +551,22 @@ private fun SoftInputBox(
     value: String,
     onValueChange: (String) -> Unit,
     placeholder: String,
+    singleLine: Boolean = true,
     minHeightDp: Int = 48
 ) {
+    val focusManager = LocalFocusManager.current
+    val keyboardController = LocalSoftwareKeyboardController.current
+
     Box(
         modifier = Modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(12.dp))
             .background(CekDapurColors.Background)
             .padding(horizontal = 14.dp, vertical = 13.dp)
-            .height(if (minHeightDp > 48) minHeightDp.dp else 22.dp),
-        contentAlignment = if (minHeightDp > 48) Alignment.TopStart else Alignment.CenterStart
+            .let { mod ->
+                if (singleLine) mod.heightIn(min = 22.dp) else mod.heightIn(min = minHeightDp.dp)
+            },
+        contentAlignment = if (singleLine) Alignment.CenterStart else Alignment.TopStart
     ) {
         if (value.isEmpty()) {
             Text(
@@ -558,8 +578,19 @@ private fun SoftInputBox(
         BasicTextField(
             value = value,
             onValueChange = onValueChange,
+            singleLine = singleLine,
             textStyle = CekDapurText.BodyMd.copy(color = CekDapurColors.TextPrimary),
             cursorBrush = SolidColor(CekDapurColors.Primary),
+            keyboardOptions = KeyboardOptions(
+                capitalization = if (singleLine) KeyboardCapitalization.Words else KeyboardCapitalization.Sentences,
+                imeAction = if (singleLine) ImeAction.Done else ImeAction.Default
+            ),
+            keyboardActions = KeyboardActions(
+                onDone = {
+                    focusManager.clearFocus()
+                    keyboardController?.hide()
+                }
+            ),
             modifier = Modifier.fillMaxWidth()
         )
     }

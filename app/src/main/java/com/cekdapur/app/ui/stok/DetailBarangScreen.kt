@@ -193,9 +193,10 @@ fun DetailBarangScreen(
                 border = BorderStroke(1.dp, CekDapurColors.OutlineVariant),
                 shadowElevation = 1.dp
             ) {
-                if (!item.imagePath.isNullOrBlank()) {
+                val imageUrl = item.imagePath?.let { uiState.imageUrls[it] }
+                if (!imageUrl.isNullOrBlank()) {
                     AsyncImage(
-                        model = item.imagePath,
+                        model = imageUrl,
                         contentDescription = item.name,
                         contentScale = ContentScale.Crop,
                         modifier = Modifier.fillMaxSize()
