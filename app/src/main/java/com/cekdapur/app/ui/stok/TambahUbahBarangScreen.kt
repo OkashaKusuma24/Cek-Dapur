@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -188,6 +189,7 @@ fun TambahUbahBarangScreen(
                 modifier = Modifier
                     .fillMaxWidth()
                     .background(CekDapurColors.Background)
+                    .navigationBarsPadding()
                     .padding(horizontal = 16.dp, vertical = 14.dp)
             ) {
                 GradientPillButton(
@@ -577,13 +579,15 @@ private fun SoftInputBox(
         }
         BasicTextField(
             value = value,
-            onValueChange = onValueChange,
+            onValueChange = { newText ->
+                onValueChange(if (singleLine) newText.replace("\n", "") else newText)
+            },
             singleLine = singleLine,
             textStyle = CekDapurText.BodyMd.copy(color = CekDapurColors.TextPrimary),
             cursorBrush = SolidColor(CekDapurColors.Primary),
             keyboardOptions = KeyboardOptions(
                 capitalization = if (singleLine) KeyboardCapitalization.Words else KeyboardCapitalization.Sentences,
-                imeAction = if (singleLine) ImeAction.Done else ImeAction.Default
+                imeAction = ImeAction.Done
             ),
             keyboardActions = KeyboardActions(
                 onDone = {
