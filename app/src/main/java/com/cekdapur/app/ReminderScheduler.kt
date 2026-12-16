@@ -26,6 +26,28 @@ object ReminderScheduler {
         enqueueNext(context, ExistingWorkPolicy.REPLACE)
     }
 
+    fun runNow(context: Context, resetDailyThrottle: Boolean = false) {
+        val preferences = context.getSharedPreferences(
+            "reminder_settings",
+            Context.MODE_PRIVATE
+        )
+
+        if (!preferences.getBoolean("reminder_enabled", true)) {
+            return
+        }
+
+        if (resetDailyThrottle) {
+            preferences.edit().remove("last_notification_date").apply()
+        }
+
+        val immediateRequest = OneTimeWorkRequestBuilder<ReminderWorker>().build()
+        WorkManager.getInstance(context).enqueueUniqueWork(
+            "${WORK_NAME}_immediate",
+            ExistingWorkPolicy.REPLACE,
+            immediateRequest
+        )
+    }
+
     fun ensureScheduled(context: Context) {
         val preferences = context.getSharedPreferences(
             "reminder_settings",

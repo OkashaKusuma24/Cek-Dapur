@@ -1,9 +1,11 @@
 package com.cekdapur.app.ui.stok
 
+import android.app.Application
 import android.content.Context
 import android.net.Uri
-import androidx.lifecycle.ViewModel
+import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import com.cekdapur.app.ReminderScheduler
 import com.cekdapur.app.data.model.CreateFoodItemRequest
 import com.cekdapur.app.data.model.FoodItem
 import com.cekdapur.app.data.model.UpdateFoodItemRequest
@@ -19,6 +21,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import java.math.BigDecimal
+import java.time.LocalDate
 
 enum class StorageFilter(val label: String) {
     SEMUA("Semua"),
@@ -59,12 +62,14 @@ data class StokUiState(
 }
 
 /**
- * ViewModel managing food stock state and Storage signed image URLs across configuration changes.
+ * ViewModel managing food stock state, Storage signed image URLs, and one-time demo seeding.
  */
 class StokViewModel(
-    private val repository: FoodRepository = FoodRepository(),
-    private val imageRepository: FoodImageRepository = FoodImageRepository()
-) : ViewModel() {
+    application: Application
+) : AndroidViewModel(application) {
+
+    private val repository = FoodRepository()
+    private val imageRepository = FoodImageRepository()
 
     private val _uiState = MutableStateFlow(StokUiState(isLoading = true))
     val uiState: StateFlow<StokUiState> = _uiState.asStateFlow()
@@ -78,8 +83,12 @@ class StokViewModel(
             _uiState.update { it.copy(isLoading = true, errorMessage = null) }
             repository.getFoodItems()
                 .onSuccess { list ->
-                    _uiState.update { it.copy(items = list, isLoading = false) }
-                    resolveSignedUrls(list.mapNotNull { it.imagePath })
+                    if (list.isEmpty() && shouldSeedDemoData()) {
+                        seedDemoData()
+                    } else {
+                        _uiState.update { it.copy(items = list, isLoading = false) }
+                        resolveSignedUrls(list.mapNotNull { it.imagePath })
+                    }
                 }
                 .onFailure { error ->
                     _uiState.update {
@@ -89,6 +98,69 @@ class StokViewModel(
                         )
                     }
                 }
+        }
+    }
+
+    private fun shouldSeedDemoData(): Boolean {
+        val prefs = getApplication<Application>()
+            .getSharedPreferences("cekdapur_prefs", Context.MODE_PRIVATE)
+        return !prefs.getBoolean("demo_seeded", false)
+    }
+
+    private suspend fun seedDemoData() {
+        val prefs = getApplication<Application>()
+            .getSharedPreferences("cekdapur_prefs", Context.MODE_PRIVATE)
+        val today = LocalDate.now()
+        val demoRequests = listOf(
+            CreateFoodItemRequest(
+                name = "Susu UHT",
+                category = "minuman",
+                quantity = BigDecimal("2"),
+                unit = "pcs",
+                expiryDate = today.plusDays(2).toString(),
+                storageLocation = "Kulkas",
+                notes = "1 kotak sudah dibuka, simpan di rak pintu kulkas",
+                isDemo = true
+            ),
+            CreateFoodItemRequest(
+                name = "Roti Tawar",
+                category = "roti",
+                quantity = BigDecimal("1"),
+                unit = "bungkus",
+                expiryDate = today.plusDays(1).toString(),
+                storageLocation = "Rak",
+                isDemo = true
+            ),
+            CreateFoodItemRequest(
+                name = "Telur Ayam",
+                category = "makanan",
+                quantity = BigDecimal("6"),
+                unit = "butir",
+                expiryDate = today.plusDays(5).toString(),
+                storageLocation = "Kulkas",
+                isDemo = true
+            ),
+            CreateFoodItemRequest(
+                name = "Mie Instan",
+                category = "makanan",
+                quantity = BigDecimal("5"),
+                unit = "bungkus",
+                expiryDate = today.plusDays(40).toString(),
+                storageLocation = "Rak",
+                isDemo = true
+            )
+        )
+
+        val createdItems = mutableListOf<FoodItem>()
+        for (req in demoRequests) {
+            repository.createFoodItem(req).onSuccess { createdItems.add(it) }
+        }
+        if (createdItems.isNotEmpty()) {
+            prefs.edit().putBoolean("demo_seeded", true).apply()
+            _uiState.update { it.copy(items = sortItems(createdItems), isLoading = false) }
+            ReminderScheduler.runNow(getApplication(), resetDailyThrottle = true)
+        } else {
+            _uiState.update { it.copy(isLoading = false) }
         }
     }
 
@@ -163,6 +235,7 @@ class StokViewModel(
                         )
                     }
                     created.imagePath?.let { resolveSignedUrls(listOf(it)) }
+                    triggerReminderIfDue(created.expiryDate)
                     onSuccess()
                 }
                 .onFailure { error ->
@@ -232,6 +305,7 @@ class StokViewModel(
                         )
                     }
                     updated.imagePath?.let { resolveSignedUrls(listOf(it)) }
+                    triggerReminderIfDue(updated.expiryDate)
                     onSuccess()
                 }
                 .onFailure { error ->
@@ -282,45 +356,76 @@ class StokViewModel(
         onSuccess: (deleted: Boolean) -> Unit
     ) {
         val remaining = item.quantity.subtract(usedQuantity).max(BigDecimal.ZERO)
-        if (remaining.compareTo(BigDecimal.ZERO) == 0) {
-            deleteItem(item.id) {
-                onSuccess(true)
-            }
-        } else {
-            val updatedNotes = notes?.trim()?.takeIf { it.isNotEmpty() } ?: item.notes
-            val actionLabel = if (isWasted) "dibuang" else "dipakai"
-            viewModelScope.launch {
-                _uiState.update { it.copy(isSubmitting = true, errorMessage = null) }
-                val request = UpdateFoodItemRequest(
-                    name = item.name,
-                    category = item.category,
-                    quantity = remaining,
-                    unit = item.unit,
-                    expiryDate = item.expiryDate,
-                    storageLocation = item.storageLocation,
-                    notes = updatedNotes,
-                    imagePath = item.imagePath
-                )
-                repository.updateFoodItem(item.id, request)
-                    .onSuccess { updated ->
-                        _uiState.update { state ->
-                            state.copy(
-                                items = sortItems(state.items.map { if (it.id == item.id) updated else it }),
-                                isSubmitting = false,
-                                successMessage = "${ExpiryHelper.formatQuantity(usedQuantity, item.unit)} ${item.name} dicatat $actionLabel"
+        val action = if (isWasted) "wasted" else "used"
+        val actionLabel = if (isWasted) "dibuang" else "dipakai"
+        val exhausted = remaining.compareTo(BigDecimal.ZERO) == 0
+
+        viewModelScope.launch {
+            _uiState.update { it.copy(isSubmitting = true, errorMessage = null) }
+
+            repository.changeFoodStock(item.id, remaining, action)
+                .onSuccess {
+                    if (exhausted && !item.imagePath.isNullOrBlank()) {
+                        imageRepository.deleteFoodImage(item.imagePath)
+                    }
+                    val trimmedNote = notes?.trim()?.takeIf { it.isNotEmpty() }
+                    if (!exhausted && trimmedNote != null && trimmedNote != item.notes) {
+                        val noteRequest = UpdateFoodItemRequest(
+                            name = item.name,
+                            category = item.category,
+                            quantity = remaining,
+                            unit = item.unit,
+                            expiryDate = item.expiryDate,
+                            storageLocation = item.storageLocation,
+                            notes = trimmedNote,
+                            imagePath = item.imagePath
+                        )
+                        repository.updateFoodItem(item.id, noteRequest)
+                    }
+
+                    _uiState.update { state ->
+                        val updatedItems = if (exhausted) {
+                            state.items.filterNot { it.id == item.id }
+                        } else {
+                            sortItems(
+                                state.items.map {
+                                    if (it.id == item.id) {
+                                        it.copy(
+                                            quantity = remaining,
+                                            notes = trimmedNote ?: it.notes
+                                        )
+                                    } else {
+                                        it
+                                    }
+                                }
                             )
                         }
-                        onSuccess(false)
+                        state.copy(
+                            items = updatedItems,
+                            isSubmitting = false,
+                            successMessage = "${ExpiryHelper.formatQuantity(usedQuantity, item.unit)} ${item.name} dicatat $actionLabel"
+                        )
                     }
-                    .onFailure { error ->
-                        _uiState.update {
-                            it.copy(
-                                isSubmitting = false,
-                                errorMessage = error.localizedMessage ?: "Gagal mencatat pemakaian"
-                            )
-                        }
+                    onSuccess(exhausted)
+                }
+                .onFailure { error ->
+                    _uiState.update {
+                        it.copy(
+                            isSubmitting = false,
+                            errorMessage = error.localizedMessage ?: "Gagal mencatat pemakaian"
+                        )
                     }
-            }
+                }
+        }
+    }
+
+    private fun triggerReminderIfDue(expiryDate: String?) {
+        val days = ExpiryHelper.daysUntilExpiry(expiryDate) ?: return
+        val prefs = getApplication<Application>()
+            .getSharedPreferences("reminder_settings", Context.MODE_PRIVATE)
+        val daysBefore = prefs.getInt("reminder_days_before", 3).coerceIn(1, 7)
+        if (days <= daysBefore) {
+            ReminderScheduler.runNow(getApplication(), resetDailyThrottle = true)
         }
     }
 

@@ -158,7 +158,12 @@ private fun List<ReminderItem>.toGroups(): List<ReminderGroup> {
         ReminderGroup(
             "MINGGU INI",
             false,
-            filter { it.remainingDays > 3 }
+            filter { it.remainingDays in 4..7 }
+        ),
+        ReminderGroup(
+            "MASIH AMAN (> 7 HARI)",
+            false,
+            filter { it.remainingDays > 7 }
         )
     ).filter { it.items.isNotEmpty() }
 }

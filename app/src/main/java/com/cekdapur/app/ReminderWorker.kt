@@ -5,9 +5,10 @@ import android.util.Log
 import androidx.work.CoroutineWorker
 import androidx.work.WorkerParameters
 import com.cekdapur.app.data.repository.FoodRepository
-import java.time.LocalDate
 import java.time.Instant
+import java.time.LocalDate
 import java.time.ZoneId
+import java.time.temporal.ChronoUnit
 
 class ReminderWorker(
     appContext: Context,
@@ -48,23 +49,16 @@ class ReminderWorker(
 
             val matchingItems = foodItems.filter { item ->
 
-                if (item.isDemo || (item.status != null && item.status != "active")) {
+                if (item.status != null && item.status != "active") {
                     return@filter false
                 }
 
                 val expiryDate = runCatching {
-                    LocalDate.parse(item.expiryDate)
+                    LocalDate.parse(item.expiryDate?.take(10))
                 }.getOrNull() ?: return@filter false
 
-                if (!expiryDate.isAfter(today)) {
-                    return@filter false
-                }
-
-                val reminderStartDate = expiryDate.minusDays(
-                    daysBefore.toLong()
-                )
-
-                if (today.isBefore(reminderStartDate)) {
+                val daysRemaining = ChronoUnit.DAYS.between(today, expiryDate)
+                if (daysRemaining > daysBefore.toLong()) {
                     return@filter false
                 }
 

@@ -145,6 +145,7 @@ fun CekDapurNavGraph(
 
                     if (enabled) {
                         ReminderScheduler.schedule(context)
+                        ReminderScheduler.runNow(context, resetDailyThrottle = true)
                     } else {
                         ReminderScheduler.cancel(context)
                     }
